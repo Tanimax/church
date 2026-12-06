@@ -4,6 +4,9 @@
 @inherits AppComponentBase
 @inject IAppDbContextFactory DbFactory
 @inject ChurchClock Clock
+@inject SainteCeneCorrectionService Corrections
+@inject AuthenticationStateProvider AuthenticationState
+@inject ILogger<SainteCeneReport> Logger
 
 <PageTitle>Rapport Sainte Cène</PageTitle>
 
@@ -42,34 +45,11 @@ else if (!filteredRows.Any())
 }
 else
 {
-    <div class="table-responsive">
-        <table class="table table-sm table-bordered text-center">
-            <thead>
-                <tr>
-                    <th class="text-start">Membre</th>
-                    @foreach (var m in MonthLabels)
-                    {
-                        <th>@m</th>
-                    }
-                    <th>Total</th>
-                </tr>
-            </thead>
-            <tbody>
-                @foreach (var row in pagedRows)
-                {
-                    <tr>
-                        <td class="text-start">@row.FullName</td>
-                        @for (var i = 1; i <= 12; i++)
-                        {
-                            var present = row.MonthsPresent.Contains(i);
-                            <td class="@(present ? "table-success" : "")">@(present ? "✓" : "")</td>
-                        }
-                        <td><strong>@row.MonthsPresent.Count</strong></td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-    </div>
+    @* Admin and Secrétariat correct a month by clicking its cell; the others only read. *@
+    <AuthorizeView Policy="@AuthorizationPolicies.RecordSainteCene" Context="authContext">
+        <Authorized>@Table(editable: true)</Authorized>
+        <NotAuthorized>@Table(editable: false)</NotAuthorized>
+    </AuthorizeView>
 
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <span class="text-muted">
@@ -94,6 +74,54 @@ else
             </div>
         </div>
     </div>
+}
+
+@if (correction is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" @onclick="CloseCorrection">
+        <div class="modal-dialog" role="document" @onclick:stopPropagation="true">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(correction.Remove ? "Retirer la Sainte Cène" : "Ajouter la Sainte Cène")</h5>
+                    <button type="button" class="btn-close" aria-label="Fermer" @onclick="CloseCorrection"></button>
+                </div>
+                <div class="modal-body">
+                    <ErrorAlert Message="@correction.Error" />
+                    <p class="mb-2"><strong>@correction.FullName</strong> — @MonthNames[correction.Month - 1] @selectedYear</p>
+                    @if (correction.Sundays.Count == 0)
+                    {
+                        <p class="text-muted mb-0">Aucun dimanche de ce mois n'est encore passé : rien à corriger.</p>
+                    }
+                    else if (correction.Sundays.Count == 1)
+                    {
+                        <p class="mb-0">
+                            @(correction.Remove ? "Retirer la Sainte Cène du" : "Sainte Cène du") <strong>@LongSunday(correction.Sundays[0])</strong>@(correction.Remove ? " ?" : ".")
+                        </p>
+                    }
+                    else
+                    {
+                        <label class="form-label" for="sunday">Dimanche</label>
+                        <select id="sunday" class="form-select" @bind="correction.SelectedSunday">
+                            @foreach (var sunday in correction.Sundays)
+                            {
+                                <option value="@sunday.ToString("yyyy-MM-dd")">@LongSunday(sunday)</option>
+                            }
+                        </select>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="CloseCorrection">Annuler</button>
+                    @if (correction.Sundays.Count > 0)
+                    {
+                        <button type="button" class="btn @(correction.Remove ? "btn-danger" : "btn-primary")" disabled="@savingCorrection" @onclick="ConfirmCorrectionAsync">
+                            @(savingCorrection ? "Enregistrement..." : correction.Remove ? "Retirer" : "Ajouter")
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop fade show"></div>
 }
 
 @code {
@@ -140,6 +168,13 @@ else
 
     private async Task LoadReportCore()
     {
+        await LoadRowsAsync();
+        ResetPage();
+    }
+
+    // After a correction too: the grid stays on the page the user was looking at.
+    private async Task LoadRowsAsync()
+    {
         await using var db = await DbFactory.CreateDbContextAsync();
 
         var attendances = await db.Attendances
@@ -160,12 +195,158 @@ else
 
         rows = members
             .Select(m => new MemberRow(
+                m.Id,
                 m.FullName,
                 monthsByMember.TryGetValue(m.Id, out var months) ? months : new HashSet<int>()))
             .ToList();
-
-        ResetPage();
     }
 
-    private record MemberRow(string FullName, HashSet<int> MonthsPresent);
+    private record MemberRow(int MemberId, string FullName, HashSet<int> MonthsPresent);
+
+    private static readonly string[] MonthNames =
+        { "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre" };
+
+    private static string LongSunday(DateOnly sunday) =>
+        $"dimanche {sunday.Day}{(sunday.Day == 1 ? "er" : "")} {MonthNames[sunday.Month - 1]} {sunday.Year}";
+
+    // A month with no Sunday passed yet has nothing to correct.
+    private bool HasStarted(int month) => new DateOnly(selectedYear, month, 1) <= Clock.Today;
+
+    private RenderFragment Table(bool editable) =>
+        @<div class="table-responsive">
+            <table class="table table-sm table-bordered text-center">
+                <thead>
+                    <tr>
+                        <th class="text-start">Membre</th>
+                        @foreach (var m in MonthLabels)
+                        {
+                            <th>@m</th>
+                        }
+                        <th>Total</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var row in pagedRows)
+                    {
+                        <tr>
+                            <td class="text-start">@row.FullName</td>
+                            @for (var i = 1; i <= 12; i++)
+                            {
+                                var month = i;
+                                var present = row.MonthsPresent.Contains(month);
+                                <td class="@(present ? "table-success" : "")">
+                                    @if (editable && HasStarted(month))
+                                    {
+                                        <button type="button" class="sc-cell"
+                                                title="@(present ? "Retirer" : "Ajouter") la Sainte Cène de @row.FullName en @MonthNames[month - 1]"
+                                                aria-label="@(present ? "Retirer" : "Ajouter") la Sainte Cène de @row.FullName en @MonthNames[month - 1]"
+                                                @onclick="() => OpenCorrectionAsync(row, month)">@(present ? "✓" : "")</button>
+                                    }
+                                    else
+                                    {
+                                        @(present ? "✓" : "")
+                                    }
+                                </td>
+                            }
+                            <td><strong>@row.MonthsPresent.Count</strong></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>;
+
+    private sealed class Correction
+    {
+        public required int MemberId { get; init; }
+        public required string FullName { get; init; }
+        public required int Month { get; init; }
+        public required bool Remove { get; init; }
+        public required List<DateOnly> Sundays { get; init; }
+        public string? SelectedSunday { get; set; }
+        public string? Error { get; set; }
+    }
+
+    private Correction? correction;
+
+    // True while a correction is saved: a burst of clicks on "Ajouter" records it once.
+    private bool savingCorrection;
+
+    // A ✓ offers to remove that month's Sainte Cène, an empty cell to add it (on the Sunday
+    // the others took it, preselected).
+    private async Task OpenCorrectionAsync(MemberRow row, int month)
+    {
+        reportError = await TryRunAsync(async () =>
+        {
+            var remove = row.MonthsPresent.Contains(month);
+            List<DateOnly> sundays;
+            DateOnly? selected;
+            if (remove)
+            {
+                sundays = await Corrections.GetMemberSundaysAsync(row.MemberId, selectedYear, month);
+                selected = sundays.FirstOrDefault();
+            }
+            else
+            {
+                var details = await Corrections.GetMonthAsync(selectedYear, month);
+                sundays = details.PastSundays.ToList();
+                selected = details.Suggested;
+            }
+            correction = new Correction
+            {
+                MemberId = row.MemberId, FullName = row.FullName, Month = month, Remove = remove, Sundays = sundays,
+                SelectedSunday = selected?.ToString("yyyy-MM-dd"),
+            };
+        }, "Impossible de préparer la correction");
+    }
+
+    private void CloseCorrection() => correction = null;
+
+    private async Task ConfirmCorrectionAsync()
+    {
+        // Set before the first await: Blazor runs the next click's handler as soon as this one awaits.
+        if (savingCorrection || correction is null)
+        {
+            return;
+        }
+        savingCorrection = true;
+
+        try
+        {
+            if (!await IsAuthorizedAsync(AuthorizationPolicies.RecordSainteCene))
+            {
+                correction.Error = "Accès refusé : seuls l'administrateur et le secrétariat peuvent corriger la Sainte Cène.";
+                return;
+            }
+            if (!DateOnly.TryParse(correction.SelectedSunday, out var sunday))
+            {
+                correction.Error = "Choisissez un dimanche.";
+                return;
+            }
+
+            var target = correction;
+            Result result = Result.Success();
+            target.Error = await TryRunAsync(async () =>
+            {
+                var user = (await AuthenticationState.GetAuthenticationStateAsync()).User.Identity?.Name ?? "inconnu";
+                result = target.Remove
+                    ? await Corrections.RemoveAsync(target.MemberId, sunday)
+                    : await Corrections.AddAsync(target.MemberId, sunday, user);
+            }, target.Remove ? "Impossible de retirer la Sainte Cène" : "Impossible d'ajouter la Sainte Cène");
+            if (target.Error is null && !result.IsSuccess)
+            {
+                target.Error = result.Error!.Message;
+            }
+            if (target.Error is null)
+            {
+                Logger.LogInformation("Sainte Cène corrigée ({Correction}) : membre {MemberId}, dimanche {Sunday}",
+                    target.Remove ? "retrait" : "ajout", target.MemberId, sunday);
+                correction = null;
+                reportError = await TryRunAsync(LoadRowsAsync, "Impossible de recharger le rapport");
+            }
+        }
+        finally
+        {
+            savingCorrection = false;
+        }
+    }
 }

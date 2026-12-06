@@ -19,6 +19,10 @@ public static class AuthorizationPolicies
     // Prepare what the church communicates (quarterly service schedule, announcements):
     // Admin and Secrétaire.
     public const string ManageCommunication = "ManageCommunication";
+
+    // Record the Sainte Cène outside the scanners (Sainte Cène manuelle) and correct it on the
+    // yearly report: Admin and Secrétaire.
+    public const string RecordSainteCene = "RecordSainteCene";
 }
 
 public static class SecuritySetup
@@ -43,6 +47,8 @@ public static class SecuritySetup
             options.AddPolicy(AuthorizationPolicies.ManageMembers,
                 policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.EcoleDominicale)));
             options.AddPolicy(AuthorizationPolicies.ManageCommunication,
+                policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.Secretaire)));
+            options.AddPolicy(AuthorizationPolicies.RecordSainteCene,
                 policy => policy.RequireRole(nameof(UserRole.Admin), nameof(UserRole.Secretaire)));
         });
         return services;

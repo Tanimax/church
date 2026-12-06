@@ -1,4 +1,5 @@
 using ChurchAttendance.Application.Announcements;
+using ChurchAttendance.Application.CheckIn;
 using ChurchAttendance.Application.Members;
 using ChurchAttendance.Application.Schedules;
 using ChurchAttendance.Application.SundayClasses;
@@ -13,6 +14,7 @@ public static class DependencyInjection
     {
         services.AddScoped<AnnouncementService>();
         services.AddScoped<MemberService>();
+        services.AddScoped<SainteCeneCorrectionService>();
         services.AddScoped<ScheduleService>();
         services.AddScoped<SundayClassService>();
         services.AddScoped<UserAccountService>();

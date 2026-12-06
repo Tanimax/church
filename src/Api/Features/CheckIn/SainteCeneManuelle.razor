@@ -8,7 +8,7 @@
 
 <PageTitle>Sainte Cène — Enregistrement manuel</PageTitle>
 
-<AuthorizeView Roles="Admin,Secretaire" Context="authContext">
+<AuthorizeView Policy="@AuthorizationPolicies.RecordSainteCene" Context="authContext">
     <Authorized>
         <h1 class="sc-title">Sainte Cène manuelle</h1>
         <p class="sc-sub">
@@ -92,9 +92,6 @@
 @code {
     private const int MaxResults = 25;
 
-    [CascadingParameter]
-    private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
-
     private List<Member>? activeMembers;
     private Dictionary<int, DateTime> sainteCeneToday = new();
     private string searchTerm = "";
@@ -133,23 +130,13 @@
                 .ToDictionaryAsync(a => a.MemberId, a => a.CheckedInAt);
     }
 
-    private async Task<bool> CanRecordSainteCeneAsync()
-    {
-        if (AuthenticationStateTask is null)
-        {
-            return false;
-        }
-        var authState = await AuthenticationStateTask;
-        return authState.User.IsInRole(nameof(UserRole.Admin)) || authState.User.IsInRole(nameof(UserRole.Secretaire));
-    }
-
     private async Task CheckInAsync(Member member)
     {
         actionError = null;
 
         // The button is already hidden from École Dominicale via AuthorizeView, but don't
         // rely on that alone — verify server-side too before performing the mutation.
-        if (!await CanRecordSainteCeneAsync())
+        if (!await IsAuthorizedAsync(AuthorizationPolicies.RecordSainteCene))
         {
             actionError = "Seuls les secrétaires et administrateurs peuvent enregistrer une présence.";
             return;

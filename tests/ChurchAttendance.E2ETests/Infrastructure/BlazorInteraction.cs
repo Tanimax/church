@@ -26,4 +26,25 @@ public static class BlazorInteraction
             }
         }
     }
+
+    // The same startup race for a search box bound with @bind:event="oninput": text typed
+    // before the circuit attaches filters nothing. Typing it again until the result shows
+    // waits for the circuit itself, where waiting for the network to go quiet may never end
+    // (SignalR can keep a request open).
+    public static async Task FillUntilVisibleAsync(IPage page, string inputSelector, string text, ILocator expectVisible, int maxAttempts = 15)
+    {
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            await page.FillAsync(inputSelector, "");
+            await page.FillAsync(inputSelector, text);
+            try
+            {
+                await Expect(expectVisible).ToBeVisibleAsync(new() { Timeout = 1000 });
+                return;
+            }
+            catch (PlaywrightException) when (attempt < maxAttempts)
+            {
+            }
+        }
+    }
 }

@@ -22,10 +22,10 @@ public class SearchJourneyTests(AppFixture fixture)
             await E2EActions.CreateMemberAsync(page, fixture.BaseUrl, "Éloïse-Marie", $"Côté{suffix}");
 
             await page.GotoAsync($"{fixture.BaseUrl}{path}");
-            await page.WaitForLoadStateAsync(Microsoft.Playwright.LoadState.NetworkIdle);
-            await page.FillAsync(searchBox, $"eloise marie cote{suffix}");
+            var found = page.Locator(result, new() { HasText = $"Côté{suffix}" });
+            await BlazorInteraction.FillUntilVisibleAsync(page, searchBox, $"eloise marie cote{suffix}", found);
 
-            await Expect(page.Locator(result, new() { HasText = $"Côté{suffix}" })).ToBeVisibleAsync();
+            await Expect(found).ToBeVisibleAsync();
         }
         finally
         {
